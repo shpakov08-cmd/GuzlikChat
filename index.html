@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>SecureChat — Безопасный мессенджер</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app">
+        <!-- Шапка -->
+        <header id="header">
+            <div class="header-left">
+                <span class="logo">[S]</span>
+                <span class="brand">GuzlikChat</span>
+            </div>
+            <div class="header-right">
+                <span id="connectionStatus" class="status-dot offline"></span>
+                <span id="statusText">Не в сети</span>
+            </div>
+        </header>
+
+        <!-- Экран входа -->
+        <div id="loginScreen" class="screen active">
+            <div class="login-container">
+                <div class="login-icon">[+]</div>
+                <h2>Безопасный мессенджер</h2>
+                <p class="login-sub">Сквозное шифрование AES-256</p>
+                
+                <div class="input-group">
+                    <label>Название комнаты</label>
+                    <input type="text" id="roomInput" placeholder="Например: work" value="default">
+                </div>
+                
+                <div class="input-group">
+                    <label>Ключ шифрования</label>
+                    <div class="key-input-wrapper">
+                        <input type="text" id="keyInput" placeholder="Оставьте пустым для генерации">
+                        <button id="generateKeyBtn" class="icon-btn" title="Сгенерировать ключ">[ген]</button>
+                    </div>
+                </div>
+
+                <button id="joinBtn" class="btn-primary">Войти в чат</button>
+                
+                <div class="login-hint">
+                    <span>Создайте комнату и отправьте ссылку другу</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Экран чата -->
+        <div id="chatScreen" class="screen">
+            <!-- Инфо о комнате -->
+            <div id="roomInfo">
+                <div class="room-details">
+                    <span class="room-icon">#</span>
+                    <span id="roomNameDisplay">комната</span>
+                    <span class="divider">|</span>
+                    <span class="key-badge" id="keyBadge">[ключ]</span>
+                </div>
+                <div class="room-actions">
+                    <button id="shareBtn" class="icon-btn" title="Поделиться ссылкой">[ссылка]</button>
+                    <button id="leaveBtn" class="icon-btn danger" title="Выйти">[x]</button>
+                </div>
+            </div>
+
+            <!-- Статус комнаты -->
+            <div id="roomStatus">
+                <span class="status-label">Участники:</span>
+                <span id="participantsCount">1</span>
+                <span class="status-divider">|</span>
+                <span class="status-label">Вы</span>
+                <span id="myNameDisplay" class="my-name">Я</span>
+            </div>
+
+            <!-- Сообщения -->
+            <div id="chatBox">
+                <div class="chat-placeholder">
+                    <span>[=]</span>
+                    <p>Сообщения зашифрованы</p>
+                    <small>Отправьте сообщение чтобы начать</small>
+                </div>
+            </div>
+
+            <!-- Панель ввода -->
+            <div id="inputArea">
+                <div class="input-wrapper">
+                    <input type="text" id="messageInput" placeholder="Сообщение..." disabled>
+                    <label for="fileInput" class="attach-btn" title="Прикрепить файл">[файл]</label>
+                    <input type="file" id="fileInput" accept="image/*,video/*" multiple disabled>
+                </div>
+                <button id="sendBtn" disabled>[→]</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Уведомления -->
+    <div id="toast" class="toast"></div>
+
+    <script src="script.js"></script>
+</body>
+</html>
