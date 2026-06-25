@@ -54,14 +54,6 @@ function fileToBase64(file) {
 }
 
 // ============================================================
-//  ГЕНЕРАТОР УНИКАЛЬНОГО ID ДЛЯ СООБЩЕНИЙ
-// ============================================================
-
-function generateMessageId() {
-    return Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 7);
-}
-
-// ============================================================
 //  СОСТОЯНИЕ
 // ============================================================
 
@@ -70,14 +62,14 @@ const state = {
     key: null,
     keyString: '',
     isInRoom: false,
-    myName: 'Я',
-    clientId: '',           // уникальный ID этого клиента
-    channel: null,
-    syncInterval: null,
-    processedMessages: new Set(), // ID уже обработанных сообщений
+    myName: 'Антон',
+    clientId: '',
+    ws: null,
+    wsConnected: false,
+    processedMessages: new Set(),
 };
 
-// Генерируем уникальный ID для этого экземпляра
+// Генерируем уникальный ID
 state.clientId = 'client_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
 
 // DOM-элементы
@@ -85,8 +77,10 @@ const $ = id => document.getElementById(id);
 const dom = {
     loginScreen: $('loginScreen'),
     chatScreen: $('chatScreen'),
+    nameInput: $('nameInput'),
     roomInput: $('roomInput'),
     keyInput: $('keyInput'),
+    serverInput: $('serverInput'),
     generateKeyBtn: $('generateKeyBtn'),
     joinBtn: $('joinBtn'),
     leaveBtn: $('leaveBtn'),
@@ -100,7 +94,7 @@ const dom = {
     statusText: $('statusText'),
     connectionStatus: $('connectionStatus'),
     participantsCount: $('participantsCount'),
-    myNameDisplay: $('myNameDisplay'),
+    participantsList: $('participantsList'),
     toast: $('toast'),
 };
 
@@ -110,7 +104,7 @@ const dom = {
 
 let toastTimer = null;
 
-function showToast(text, duration = 2500) {
+function showToast(text, duration = 3000) {
     const el = dom.toast;
     el.textContent = text;
     el.classList.add('show');
@@ -129,22 +123,19 @@ function appendMessage(sender, content, time, senderName) {
 
     let html = '';
     
-    // Имя отправителя
     if (senderName) {
         html += `<span class="sender-name">${senderName}</span>`;
     } else if (isMe) {
-        html += `<span class="sender-name">Я</span>`;
-    } else {
-        html += `<span class="sender-name">Собеседник</span>`;
+        html += `<span class="sender-name">Я (${state.myName})</span>`;
     }
 
     // Контент
-    if (content.startsWith('data:image/')) {
+    if (typeof content === 'string' && content.startsWith('data:image/')) {
         html += `<img src="${content}" alt="image" loading="lazy" onclick="window.open('${content}','_blank')">`;
-    } else if (content.startsWith('data:video/')) {
+    } else if (typeof content === 'string' && content.startsWith('data:video/')) {
         html += `<video controls src="${content}" style="max-width:220px; max-height:200px;"></video>`;
     } else {
-        const escaped = content.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const escaped = String(content).replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const linked = escaped.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank">$1</a>');
         html += linked;
     }
@@ -162,71 +153,140 @@ function clearChat() {
         <div class="chat-placeholder">
             <span>[=]</span>
             <p>Сообщения зашифрованы</p>
-            <small>Отправьте сообщение чтобы начать</small>
+            <small>Подключитесь к серверу чтобы начать</small>
         </div>
     `;
 }
 
 // ============================================================
-//  ХРАНЕНИЕ ИСТОРИИ (localStorage)
+//  WEBSOCKET
 // ============================================================
 
-function getHistory(room) {
-    const key = `chat_history_${room}`;
-    return JSON.parse(localStorage.getItem(key) || '[]');
-}
-
-function saveHistory(room, history) {
-    const key = `chat_history_${room}`;
-    if (history.length > 500) history = history.slice(-500);
-    localStorage.setItem(key, JSON.stringify(history));
-}
-
-function addToHistory(room, sender, text, senderName = '') {
-    const hist = getHistory(room);
-    const msgId = generateMessageId();
-    hist.push({ 
-        id: msgId,
-        sender, 
-        text, 
-        time: Date.now(), 
-        senderName,
-        clientId: state.clientId 
-    });
-    saveHistory(room, hist);
-    return msgId;
-}
-
-function getEncryptedMessages(room) {
-    const key = `chat_enc_${room}`;
-    return JSON.parse(localStorage.getItem(key) || '[]');
-}
-
-function saveEncryptedMessage(room, encrypted, senderName = '', msgId) {
-    const key = `chat_enc_${room}`;
-    const msgs = getEncryptedMessages(room);
-    msgs.push({ 
-        id: msgId || generateMessageId(),
-        encrypted, 
-        senderName, 
-        time: Date.now(),
-        clientId: state.clientId 
-    });
-    if (msgs.length > 500) msgs = msgs.slice(-500);
-    localStorage.setItem(key, JSON.stringify(msgs));
-}
-
-// ============================================================
-//  ЗАГРУЗКА ИСТОРИИ
-// ============================================================
-
-async function loadHistory(room) {
-    clearChat();
-    const history = getHistory(room);
-    for (const item of history) {
-        const ts = new Date(item.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        appendMessage(item.sender, item.text, ts, item.senderName);
+function connectWebSocket() {
+    const serverUrl = dom.serverInput.value.trim();
+    
+    try {
+        state.ws = new WebSocket(serverUrl);
+        
+        state.ws.onopen = () => {
+            state.wsConnected = true;
+            dom.connectionStatus.className = 'status-dot online';
+            dom.statusText.textContent = 'Подключено к серверу';
+            showToast('✅ Подключено к серверу');
+            
+            // Отправляем запрос на вход
+            joinRoomOnServer();
+        };
+        
+        state.ws.onmessage = async (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                await handleWebSocketMessage(data);
+            } catch (e) {
+                console.error('Ошибка парсинга сообщения:', e);
+            }
+        };
+        
+        state.ws.onclose = () => {
+            state.wsConnected = false;
+            dom.connectionStatus.className = 'status-dot offline';
+            dom.statusText.textContent = 'Потеря связи';
+            showToast('❌ Соединение с сервером потеряно');
+            
+            // Пробуем переподключиться через 3 секунды
+            setTimeout(() => {
+                if (!state.wsConnected && state.isInRoom) {
+                    connectWebSocket();
+                }
+            }, 3000);
+        };
+        
+        state.ws.onerror = (error) => {
+            console.error('WebSocket ошибка:', error);
+            showToast('⚠️ Ошибка соединения с сервером');
+        };
+        
+    } catch (e) {
+        showToast('❌ Не удалось подключиться к серверу');
+        console.error('Ошибка подключения:', e);
     }
+}
+
+// ============================================================
+//  ОБРАБОТКА СООБЩЕНИЙ ОТ СЕРВЕРА
+// ============================================================
+
+async function handleWebSocketMessage(data) {
+    if (!state.key) return;
+    
+    switch (data.type) {
+        case 'history': {
+            // Загружаем историю
+            clearChat();
+            for (const msg of data.data) {
+                const decrypted = await decryptMessage(state.key, msg.text);
+                if (decrypted) {
+                    const isMe = msg.sender === state.clientId;
+                    const name = isMe ? state.myName : msg.senderName;
+                    const time = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                    appendMessage(isMe ? 'me' : 'other', decrypted, time, name);
+                }
+            }
+            break;
+        }
+        
+        case 'message': {
+            const msg = data.data;
+            // Проверяем, не отправили ли мы сами
+            if (msg.sender === state.clientId) {
+                state.processedMessages.add(msg.id);
+                return;
+            }
+            
+            // Проверяем, не обработано ли уже
+            if (state.processedMessages.has(msg.id)) return;
+            state.processedMessages.add(msg.id);
+            
+            const decrypted = await decryptMessage(state.key, msg.text);
+            if (decrypted) {
+                const time = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                appendMessage('other', decrypted, time, msg.senderName);
+            }
+            break;
+        }
+        
+        case 'participants': {
+            const names = data.data || [];
+            dom.participantsCount.textContent = names.length;
+            dom.participantsList.textContent = names.join(', ') || '—';
+            break;
+        }
+        
+        case 'delivered': {
+            // Сообщение доставлено
+            break;
+        }
+        
+        case 'error': {
+            showToast('⚠️ ' + data.message);
+            break;
+        }
+    }
+}
+
+// ============================================================
+//  ВХОД В КОМНАТУ ЧЕРЕЗ WEBSOCKET
+// ============================================================
+
+function joinRoomOnServer() {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    
+    state.ws.send(JSON.stringify({
+        type: 'join',
+        room: state.room,
+        clientId: state.clientId,
+        clientName: state.myName
+    }));
 }
 
 // ============================================================
@@ -235,143 +295,22 @@ async function loadHistory(room) {
 
 async function sendMessage(text) {
     if (!state.key || !state.isInRoom) return;
-
-    const encrypted = await encryptMessage(state.key, text);
-    const msgId = generateMessageId();
-
-    // Отправляем через BroadcastChannel с ID сообщения
-    if (state.channel) {
-        state.channel.postMessage({ 
-            type: 'message', 
-            payload: encrypted,
-            senderName: state.myName,
-            msgId: msgId,
-            clientId: state.clientId,
-            timestamp: Date.now()
-        });
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        showToast('❌ Нет соединения с сервером');
+        return;
     }
-
-    // Сохраняем локально
-    appendMessage('me', text);
-    addToHistory(state.room, 'me', text, state.myName);
-    saveEncryptedMessage(state.room, encrypted, state.myName, msgId);
     
-    // Добавляем ID в обработанные
-    state.processedMessages.add(msgId);
-}
-
-// ============================================================
-//  СИНХРОНИЗАЦИЯ МЕЖДУ ВКЛАДКАМИ
-// ============================================================
-
-function initChannel(room) {
-    if (state.channel) state.channel.close();
-    try {
-        state.channel = new BroadcastChannel(`securechat_${room}`);
-        state.channel.onmessage = async (e) => {
-            if (!state.key || !state.isInRoom) return;
-            const data = e.data;
-            
-            if (data.type === 'message') {
-                // Проверяем: не отправили ли мы сами это сообщение
-                if (data.clientId === state.clientId) {
-                    // Это наше собственное сообщение из другой вкладки — игнорируем
-                    return;
-                }
-                
-                // Проверяем, не обрабатывали ли уже это сообщение
-                if (state.processedMessages.has(data.msgId)) {
-                    return;
-                }
-                
-                // Проверяем, есть ли уже такое сообщение в истории
-                const history = getHistory(state.room);
-                const exists = history.some(h => h.id === data.msgId);
-                if (exists) {
-                    state.processedMessages.add(data.msgId);
-                    return;
-                }
-                
-                // Расшифровываем
-                const dec = await decryptMessage(state.key, data.payload);
-                if (dec) {
-                    // Добавляем в обработанные
-                    state.processedMessages.add(data.msgId);
-                    
-                    // Определяем имя отправителя
-                    let senderName = data.senderName || 'Собеседник';
-                    
-                    // Показываем сообщение
-                    appendMessage('other', dec, null, senderName);
-                    addToHistory(state.room, 'other', dec, senderName);
-                    
-                    // Обновляем счётчик участников
-                    updateParticipantsCount();
-                }
-            }
-        };
-    } catch (e) {
-        console.warn('BroadcastChannel не поддерживается');
-    }
-}
-
-function startSync(room) {
-    if (state.syncInterval) clearInterval(state.syncInterval);
-    state.syncInterval = setInterval(async () => {
-        if (!state.key || !state.isInRoom) return;
-        
-        const encMsgs = getEncryptedMessages(room);
-        const history = getHistory(room);
-        const historyIds = new Set(history.map(h => h.id));
-        
-        // Проверяем все зашифрованные сообщения
-        for (const item of encMsgs) {
-            // Пропускаем свои сообщения
-            if (item.clientId === state.clientId) continue;
-            
-            // Пропускаем уже обработанные
-            if (state.processedMessages.has(item.id)) continue;
-            
-            // Пропускаем уже в истории
-            if (historyIds.has(item.id)) {
-                state.processedMessages.add(item.id);
-                continue;
-            }
-            
-            // Расшифровываем
-            const dec = await decryptMessage(state.key, item.encrypted);
-            if (dec) {
-                state.processedMessages.add(item.id);
-                
-                let senderName = item.senderName || 'Собеседник';
-                appendMessage('other', dec, null, senderName);
-                addToHistory(room, 'other', dec, senderName);
-            }
-        }
-        
-        // Обновляем счётчик участников
-        updateParticipantsCount();
-    }, 2000);
-}
-
-// ============================================================
-//  СЧЁТЧИК УЧАСТНИКОВ
-// ============================================================
-
-function updateParticipantsCount() {
-    // Просто считаем уникальных отправителей в истории
-    const history = getHistory(state.room);
-    const senders = new Set();
-    for (const item of history) {
-        if (item.sender === 'me') {
-            senders.add('Я');
-        } else if (item.senderName) {
-            senders.add(item.senderName);
-        }
-    }
-    // Всегда есть минимум 1 (мы сами)
-    const count = Math.max(1, senders.size);
-    dom.participantsCount.textContent = count;
+    // Шифруем
+    const encrypted = await encryptMessage(state.key, text);
+    
+    // Отправляем на сервер
+    state.ws.send(JSON.stringify({
+        type: 'message',
+        payload: encrypted
+    }));
+    
+    // Показываем у себя (мгновенно)
+    appendMessage('me', text);
 }
 
 // ============================================================
@@ -379,6 +318,7 @@ function updateParticipantsCount() {
 // ============================================================
 
 async function joinRoom() {
+    state.myName = dom.nameInput.value.trim() || 'Антон';
     const room = dom.roomInput.value.trim() || 'default';
     let keyString = dom.keyInput.value.trim();
 
@@ -393,7 +333,7 @@ async function joinRoom() {
             state.keyString = keyString;
         }
     } catch (e) {
-        showToast('Ошибка: неверный формат ключа');
+        showToast('❌ Ошибка: неверный формат ключа');
         return;
     }
 
@@ -409,30 +349,25 @@ async function joinRoom() {
     dom.messageInput.disabled = false;
     dom.sendBtn.disabled = false;
     dom.fileInput.disabled = false;
-    dom.connectionStatus.className = 'status-dot online';
-    dom.statusText.textContent = 'В сети';
-    dom.myNameDisplay.textContent = state.myName;
-
-    // Загружаем историю
-    await loadHistory(room);
     
-    // Обновляем счётчик
-    updateParticipantsCount();
-
-    // Инициализируем каналы
-    initChannel(room);
-    startSync(room);
+    dom.statusText.textContent = 'Подключение...';
+    
+    // Подключаемся к WebSocket
+    connectWebSocket();
 
     // Сохраняем в URL
     window.location.hash = `${room}:${state.keyString}`;
 
-    showToast(`Вошли в комнату "${room}"`);
+    showToast(`🔐 Вход в комнату "${room}"...`);
 }
 
 function leaveRoom() {
     state.isInRoom = false;
-    if (state.channel) state.channel.close();
-    if (state.syncInterval) clearInterval(state.syncInterval);
+    if (state.ws) {
+        state.ws.close();
+        state.ws = null;
+    }
+    state.wsConnected = false;
     state.key = null;
     state.keyString = '';
     state.processedMessages = new Set();
@@ -445,10 +380,11 @@ function leaveRoom() {
     dom.connectionStatus.className = 'status-dot offline';
     dom.statusText.textContent = 'Не в сети';
     dom.chatBox.innerHTML = '';
-    dom.participantsCount.textContent = '1';
+    dom.participantsCount.textContent = '0';
+    dom.participantsList.textContent = '—';
     window.location.hash = '';
 
-    showToast('Вы вышли из комнаты');
+    showToast('👋 Вы вышли из комнаты');
 }
 
 // ============================================================
@@ -466,7 +402,7 @@ dom.generateKeyBtn.addEventListener('click', async () => {
     const key = await generateCryptoKey();
     const str = await exportKeyToString(key);
     dom.keyInput.value = str;
-    showToast('Новый ключ сгенерирован');
+    showToast('🔑 Новый ключ сгенерирован');
 });
 
 // Отправка сообщения
@@ -484,19 +420,28 @@ dom.messageInput.addEventListener('keypress', (e) => {
     }
 });
 
-// Отправка файлов
+// Отправка файлов (исправлено для телефона)
 dom.fileInput.addEventListener('change', async (e) => {
     const files = e.target.files;
     if (!files.length || !state.isInRoom) return;
 
+    // Проверяем размер файла (максимум 10MB)
+    const maxSize = 10 * 1024 * 1024;
+    
     for (const file of files) {
+        if (file.size > maxSize) {
+            showToast(`⚠️ Файл ${file.name} слишком большой (>10MB)`);
+            continue;
+        }
+        
         try {
-            showToast(`Шифрование: ${file.name}...`, 3000);
+            showToast(`⏳ Шифрование: ${file.name}...`, 3000);
             const base64 = await fileToBase64(file);
             await sendMessage(base64);
-            showToast(`Файл ${file.name} отправлен (${(file.size / 1024).toFixed(1)} KB)`);
+            showToast(`✅ ${file.name} отправлен (${(file.size / 1024).toFixed(1)} KB)`);
         } catch (err) {
-            showToast('Ошибка при отправке файла');
+            console.error('Ошибка файла:', err);
+            showToast(`❌ Ошибка при отправке ${file.name}`);
         }
     }
     dom.fileInput.value = '';
@@ -505,14 +450,21 @@ dom.fileInput.addEventListener('change', async (e) => {
 // Поделиться ссылкой
 dom.shareBtn.addEventListener('click', () => {
     const url = window.location.href.split('#')[0] + `#${state.room}:${state.keyString}`;
-    if (navigator.clipboard) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(() => {
-            showToast('Ссылка скопирована! Отправьте её другу.');
+            showToast('📋 Ссылка скопирована! Отправьте её другу.');
         }).catch(() => {
-            showToast('Ссылка: ' + url);
+            showToast('📋 Ссылка: ' + url);
         });
     } else {
-        showToast('Ссылка: ' + url);
+        // Для телефонов и старых браузеров
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+        showToast('📋 Ссылка скопирована!');
     }
 });
 
@@ -527,7 +479,7 @@ window.addEventListener('load', () => {
         if (parts.length === 2) {
             dom.roomInput.value = parts[0];
             dom.keyInput.value = parts[1];
-            setTimeout(joinRoom, 300);
+            setTimeout(joinRoom, 500);
         }
     }
 });
@@ -538,7 +490,8 @@ window.addEventListener('load', () => {
 
 window.addEventListener('unhandledrejection', (e) => {
     console.warn('Unhandled rejection:', e.reason);
+    showToast('⚠️ Произошла ошибка, но данные защищены');
 });
 
-console.log('SecureChat запущен. Сквозное шифрование активно.');
-console.log('Client ID:', state.clientId);
+console.log('🔒 SecureChat запущен. Сквозное шифрование активно.');
+console.log('📱 Client ID:', state.clientId);

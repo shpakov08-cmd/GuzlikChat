@@ -28,6 +28,11 @@
                 <p class="login-sub">Сквозное шифрование AES-256</p>
                 
                 <div class="input-group">
+                    <label>Ваше имя</label>
+                    <input type="text" id="nameInput" placeholder="Как вас зовут?" value="Антон">
+                </div>
+                
+                <div class="input-group">
                     <label>Название комнаты</label>
                     <input type="text" id="roomInput" placeholder="Например: work" value="default">
                 </div>
@@ -43,7 +48,7 @@
                 <button id="joinBtn" class="btn-primary">Войти в чат</button>
                 
                 <div class="login-hint">
-                    <span>Создайте комнату и отправьте ссылку другу</span>
+                    <span>Адрес сервера: <input type="text" id="serverInput" value="ws://localhost:3000" style="background:transparent;border:1px solid #2a3342;border-radius:8px;padding:4px 8px;color:#aab8cf;width:100%;margin-top:6px;font-size:0.8rem;"></span>
                 </div>
             </div>
         </div>
@@ -67,10 +72,9 @@
             <!-- Статус комнаты -->
             <div id="roomStatus">
                 <span class="status-label">Участники:</span>
-                <span id="participantsCount">1</span>
+                <span id="participantsCount">0</span>
                 <span class="status-divider">|</span>
-                <span class="status-label">Вы</span>
-                <span id="myNameDisplay" class="my-name">Я</span>
+                <span id="participantsList" class="participants-list">—</span>
             </div>
 
             <!-- Сообщения -->
@@ -78,7 +82,7 @@
                 <div class="chat-placeholder">
                     <span>[=]</span>
                     <p>Сообщения зашифрованы</p>
-                    <small>Отправьте сообщение чтобы начать</small>
+                    <small>Подключитесь к серверу чтобы начать</small>
                 </div>
             </div>
 
